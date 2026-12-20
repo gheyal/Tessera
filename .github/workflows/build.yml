@@ -1,0 +1,88 @@
+name: Build APK
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Create Android project
+        run: |
+          npm init -y
+          npm i --no-audit --no-fund @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
+          if [ -f app.zip ]; then mkdir -p www && unzip -q -o app.zip -d www; else mkdir -p www && cp index.html www/ && cp -r m www/m; fi
+          cat > capacitor.config.json <<'EOF'
+          {"appId":"com.gheyal.tessera","appName":"Tessera","webDir":"www","backgroundColor":"#16181F"}
+          EOF
+          npx cap add android
+          npx cap sync android
+      - name: Brand it (colors and icon)
+        run: |
+          R=android/app/src/main/res
+          mkdir -p $R/drawable $R/mipmap-anydpi-v26
+          cat > $R/values/colors.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+            <color name="colorPrimary">#16181F</color>
+            <color name="colorPrimaryDark">#16181F</color>
+            <color name="colorAccent">#FFFFFF</color>
+          </resources>
+          EOF
+          cat > $R/values/ic_launcher_background.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+            <color name="ic_launcher_background">#FFFFFF</color>
+          </resources>
+          EOF
+          cat > $R/drawable/ic_fg.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+            <path android:fillColor="#5E6B57" android:pathData="M32,32h12v12h-12z"/>
+            <path android:fillColor="#1B2A49" android:pathData="M48,32h12v12h-12z"/>
+            <path android:fillColor="#1769FF" android:pathData="M64,32h12v12h-12z"/>
+            <path android:fillColor="#0B3D4C" android:pathData="M32,48h12v12h-12z"/>
+            <path android:fillColor="#4B3BB8" android:pathData="M48,48h12v12h-12z"/>
+            <path android:fillColor="#E8473D" android:pathData="M64,48h12v12h-12z"/>
+            <path android:fillColor="#0E9F6E" android:pathData="M32,64h12v12h-12z"/>
+            <path android:fillColor="#009DB5" android:pathData="M48,64h12v12h-12z"/>
+            <path android:fillColor="#3E86B8" android:pathData="M64,64h12v12h-12z"/>
+          </vector>
+          EOF
+          for f in ic_launcher ic_launcher_round; do
+          cat > $R/mipmap-anydpi-v26/$f.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+            <background android:drawable="@color/ic_launcher_background"/>
+            <foreground android:drawable="@drawable/ic_fg"/>
+          </adaptive-icon>
+          EOF
+          done
+          sed -i 's#@drawable/splash#@color/colorPrimaryDark#' $R/values/styles.xml || true
+          grep -q windowSoftInputMode android/app/src/main/AndroidManifest.xml || sed -i 's#<activity#<activity android:windowSoftInputMode="adjustResize"#' android/app/src/main/AndroidManifest.xml
+          grep -q ACCESS_FINE_LOCATION android/app/src/main/AndroidManifest.xml || sed -i 's#</manifest>#    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>\n    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>\n    <uses-permission android:name="android.permission.VIBRATE"/>\n</manifest>#' android/app/src/main/AndroidManifest.xml
+      - name: Build
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk ../Tessera.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Tessera-APK
+          path: Tessera.apk
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Tessera build ${{ github.run_number }}
+          files: Tessera.apk
+          
